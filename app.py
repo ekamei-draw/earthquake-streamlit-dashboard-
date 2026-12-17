@@ -42,7 +42,8 @@ def get_engine():
         port=int(cfg["port"]),
         database=cfg["dbname"],
         query={
-            "sslmode": "require"
+            "sslmode": "require",
+            "options": "-c search_path=public"
         }
     )
 
