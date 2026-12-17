@@ -32,7 +32,7 @@ st.caption(
 @st.cache_resource
 def get_engine():
 
-    cfg = st.secrets["database"]
+    cfg = st.secrets["postgres"]
 
     url = URL.create(
         drivername="postgresql+psycopg2",
@@ -40,7 +40,7 @@ def get_engine():
         password=cfg["password"],
         host=cfg["host"],
         port=int(cfg["port"]),
-        database=cfg["dbname"],
+        postgres=cfg["dbname"],
         query={"sslmode": "require"}
     )
 
