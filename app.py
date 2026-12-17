@@ -7,9 +7,9 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 
-# ==========================================
+# ==================================================
 # 1. KONFIGURASI HALAMAN
-# ==========================================
+# ==================================================
 
 st.set_page_config(
     page_title="Earthquake Monitoring",
@@ -25,59 +25,38 @@ st.caption(
 )
 
 
-# ==========================================
+# ==================================================
 # 2. KONEKSI DATABASE SUPABASE
-# ==========================================
+# ==================================================
 
 @st.cache_resource
 def get_engine():
 
-    # Membaca konfigurasi Secrets
     cfg = st.secrets["database"]
 
-    # Memeriksa kelengkapan konfigurasi
-    required_keys = [
-        "host",
-        "port",
-        "user",
-        "password",
-        "dbname"
-    ]
-
-    missing_keys = [
-        key for key in required_keys
-        if key not in cfg
-    ]
-
-    if missing_keys:
-        raise ValueError(
-            f"Konfigurasi database belum lengkap: {missing_keys}"
-        )
-
-    # Membuat URL koneksi PostgreSQL
-    url = URL.create(
+    database_url = URL.create(
         drivername="postgresql+psycopg2",
         username=cfg["user"],
         password=cfg["password"],
         host=cfg["host"],
         port=int(cfg["port"]),
         database=cfg["dbname"],
-        query={"sslmode": "require"}
+        query={
+            "sslmode": "require"
+        }
     )
 
-    # Membuat engine database
     engine = create_engine(
-        url,
-        pool_pre_ping=True,
-        pool_recycle=300
+        database_url,
+        pool_pre_ping=True
     )
 
     return engine
 
 
-# ==========================================
+# ==================================================
 # 3. MENGAMBIL DATA DARI SUPABASE
-# ==========================================
+# ==================================================
 
 @st.cache_data(ttl=60)
 def load_data():
@@ -96,7 +75,7 @@ def load_data():
             conn
         )
 
-        # Mengambil data ringkasan
+        # Mengambil data ringkasan gempa
         df_summary = pd.read_sql(
             text("""
                 SELECT *
@@ -109,20 +88,17 @@ def load_data():
     return df_clean, df_summary
 
 
-# ==========================================
-# 4. TOMBOL REFRESH DATA
-# ==========================================
+# ==================================================
+# 4. REFRESH DATA
+# ==================================================
 
 if st.button("🔄 Refresh Data from Supabase"):
 
-    load_data.clear()
+    st.cache_data.clear()
     st.rerun()
 
 
-# ==========================================
-# 5. MEMUAT DATA DATABASE
-# ==========================================
-
+# Mengambil data dari database
 try:
 
     df_clean, df_summary = load_data()
@@ -130,58 +106,44 @@ try:
 except Exception as e:
 
     st.error(
-        "Gagal mengambil data dari Supabase. "
-        "Periksa konfigurasi Secrets, koneksi database, "
-        "dan ketersediaan tabel."
+        f"Gagal mengambil data dari Supabase: {e}"
     )
 
-    st.exception(e)
     st.stop()
 
 
-# ==========================================
-# 6. VALIDASI STRUKTUR DATA
-# ==========================================
+# ==================================================
+# 5. VALIDASI DATA
+# ==================================================
 
-required_clean = [
+required_columns = [
     "magnitude",
     "place",
     "latitude",
     "longitude",
-    "tsunami"
+    "tsunami",
+    "event_time"
 ]
 
-required_summary = [
-    "magnitude_category",
-    "total_events"
-]
-
-missing_clean = [
-    col for col in required_clean
+missing_columns = [
+    col for col in required_columns
     if col not in df_clean.columns
 ]
 
-missing_summary = [
-    col for col in required_summary
-    if col not in df_summary.columns
-]
-
-if missing_clean or missing_summary:
+if missing_columns:
 
     st.error(
-        f"Kolom data tidak ditemukan. "
-        f"Clean: {missing_clean}; "
-        f"Summary: {missing_summary}"
+        f"Kolom berikut tidak ditemukan: {missing_columns}"
     )
 
     st.stop()
 
 
-# ==========================================
-# 7. FILTER DATA PADA SIDEBAR
-# ==========================================
+# ==================================================
+# 6. FILTER DATA PADA SIDEBAR
+# ==================================================
 
-st.sidebar.header("🔎 Filter Data")
+st.sidebar.header("Filter Data")
 
 min_mag = st.sidebar.slider(
     "Minimum Magnitude",
@@ -196,68 +158,65 @@ search_place = st.sidebar.text_input(
 )
 
 
-# Mengubah magnitudo menjadi numerik
-df_clean["magnitude"] = pd.to_numeric(
-    df_clean["magnitude"],
-    errors="coerce"
-)
-
-# Menerapkan filter magnitudo
+# Filter berdasarkan magnitudo
 filtered = df_clean[
-    df_clean["magnitude"] >= min_mag
+    pd.to_numeric(
+        df_clean["magnitude"],
+        errors="coerce"
+    ) >= min_mag
 ].copy()
 
-# Menerapkan filter lokasi
+
+# Filter berdasarkan lokasi
 if search_place:
 
     filtered = filtered[
         filtered["place"].astype(str).str.contains(
             search_place,
             case=False,
-            na=False,
-            regex=False
+            na=False
         )
     ]
 
 
-# ==========================================
-# 8. MENAMPILKAN METRIK KPI
-# ==========================================
+# ==================================================
+# 7. METRIK KPI
+# ==================================================
 
-st.subheader("📊 Earthquake Statistics")
+st.subheader("Earthquake Statistics")
 
 c1, c2, c3, c4 = st.columns(4)
 
-total_events = len(filtered)
 
-avg_magnitude = (
-    filtered["magnitude"].mean()
-    if total_events > 0 else 0
-)
-
-max_magnitude = (
-    filtered["magnitude"].max()
-    if total_events > 0 else 0
-)
-
-tsunami_alerts = (
-    int(
-        pd.to_numeric(
-            filtered["tsunami"],
-            errors="coerce"
-        ).fillna(0).sum()
-    )
-    if total_events > 0 else 0
-)
-
+# Total kejadian gempa
 c1.metric(
     "Total Events",
-    total_events
+    f"{len(filtered):,}"
+)
+
+
+# Rata-rata magnitudo
+average_magnitude = (
+    pd.to_numeric(
+        filtered["magnitude"],
+        errors="coerce"
+    ).mean()
+    if not filtered.empty else 0
 )
 
 c2.metric(
     "Average Magnitude",
-    f"{avg_magnitude:.2f}"
+    f"{average_magnitude:.2f}"
+)
+
+
+# Magnitudo terbesar
+max_magnitude = (
+    pd.to_numeric(
+        filtered["magnitude"],
+        errors="coerce"
+    ).max()
+    if not filtered.empty else 0
 )
 
 c3.metric(
@@ -265,33 +224,40 @@ c3.metric(
     f"{max_magnitude:.2f}"
 )
 
+
+# Jumlah peringatan tsunami
+tsunami_total = (
+    pd.to_numeric(
+        filtered["tsunami"],
+        errors="coerce"
+    ).fillna(0).sum()
+    if not filtered.empty else 0
+)
+
 c4.metric(
     "Tsunami Alerts",
-    tsunami_alerts
+    int(tsunami_total)
 )
 
 
-# ==========================================
-# 9. GRAFIK DAN PETA GEMPA
-# ==========================================
+# ==================================================
+# 8. GRAFIK DAN PETA GEMPA
+# ==================================================
+
+st.subheader("Earthquake Visualization")
 
 col_left, col_right = st.columns([1, 1.3])
 
 
-# ------------------------------------------
-# A. GRAFIK KATEGORI MAGNITUDO
-# ------------------------------------------
+# --------------------------------------------------
+# 8A. GRAFIK KATEGORI MAGNITUDO
+# --------------------------------------------------
 
 with col_left:
 
-    st.subheader("📈 Events by Magnitude Category")
+    st.subheader("Events by Magnitude Category")
 
     if not df_summary.empty:
-
-        df_summary["total_events"] = pd.to_numeric(
-            df_summary["total_events"],
-            errors="coerce"
-        )
 
         fig_bar = px.bar(
             df_summary,
@@ -299,7 +265,7 @@ with col_left:
             y="total_events",
             color="magnitude_category",
             text="total_events",
-            title="Earthquake Distribution"
+            title="Earthquake by Magnitude Category"
         )
 
         fig_bar.update_layout(
@@ -315,16 +281,18 @@ with col_left:
 
     else:
 
-        st.info("No summary data available.")
+        st.info(
+            "No summary data available."
+        )
 
 
-# ------------------------------------------
-# B. PETA LOKASI GEMPA
-# ------------------------------------------
+# --------------------------------------------------
+# 8B. PETA EPISENTRUM GEMPA
+# --------------------------------------------------
 
 with col_right:
 
-    st.subheader("🌍 Earthquake Epicenter Map")
+    st.subheader("Earthquake Epicenter Map")
 
     if not filtered.empty:
 
@@ -340,20 +308,13 @@ with col_right:
             errors="coerce"
         )
 
-        # Menghapus koordinat kosong
         map_data = map_data.dropna(
             subset=["latitude", "longitude"]
         )
 
-        # Memastikan koordinat valid
-        map_data = map_data[
-            map_data["latitude"].between(-90, 90)
-            & map_data["longitude"].between(-180, 180)
-        ]
-
         if not map_data.empty:
 
-            map_display = map_data.rename(
+            map_data = map_data.rename(
                 columns={
                     "latitude": "lat",
                     "longitude": "lon"
@@ -361,46 +322,44 @@ with col_right:
             )
 
             st.map(
-                map_display,
+                map_data,
                 latitude="lat",
                 longitude="lon"
             )
 
         else:
 
-            st.info("No valid coordinates available.")
+            st.info(
+                "No valid earthquake coordinates available."
+            )
 
     else:
 
-        st.info("No earthquake data available.")
+        st.info(
+            "No earthquake locations found."
+        )
 
 
-# ==========================================
-# 10. TABEL DATA GEMPA
-# ==========================================
+# ==================================================
+# 9. TABEL DATA GEMPA
+# ==================================================
 
-st.subheader("📋 Cleaned Earthquake Records")
+st.subheader("Cleaned Earthquake Records")
 
-if not filtered.empty:
-
-    st.dataframe(
-        filtered,
-        use_container_width=True,
-        hide_index=True
-    )
-
-else:
-
-    st.info(
-        "No earthquake records match the selected filters."
-    )
+st.dataframe(
+    filtered,
+    use_container_width=True,
+    hide_index=True
+)
 
 
-# ==========================================
-# 11. INFORMASI DATA
-# ==========================================
+# ==================================================
+# 10. FOOTER
+# ==================================================
+
+st.divider()
 
 st.caption(
-    f"Displaying {len(filtered)} of {len(df_clean)} "
-    "earthquake records from Supabase."
+    "Earthquake Monitoring Dashboard | "
+    "Data Source: Supabase PostgreSQL"
 )
